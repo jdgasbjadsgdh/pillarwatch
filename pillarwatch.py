@@ -37,9 +37,10 @@
 # relay: the realm you are connected to (by its world server's host), the
 # newest source wins. Nothing is sent but a plain GET of that page.
 #
-# 2026-12-06 /keys: typing /keys in chat shows every realm's pillars (and
-# which realms are open/full/closed, and an open Star Cathedral) for a few
-# seconds. It never reaches the server: on Enter the plugin erases the
+# 2026-12-06 /keys: typing /keys in chat shows or hides the panel (user,
+# 2026-12-06: "/keys simply toggles the ui on the left side of the
+# screen"); the choice is kept across launches (pillarwatch.hidden in the
+# SBPE folder). It never reaches the server: on Enter the plugin erases the
 # line with the game's own Backspace/Delete keys and lets Enter through on
 # the empty line, which the game does not send (GameClient::handleTextInput
 # returns early on an empty string). Windows SBPE only (32-bit PyPy): the
@@ -62,6 +63,7 @@ import util
 MP = 256
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(HERE, 'pillarwatch.json')
+HIDDEN = os.path.join(HERE, 'pillarwatch.hidden')  # /keys hid the panel
 MAPFILE = os.path.join(HERE, 'pillarwatch_map.json')
 
 # PlayerCharacter.keys[] slot : label, in the panel's row order (user
@@ -337,15 +339,6 @@ def sc_lines(r, wall):
     return rows
 
 
-def realm_line(r):
-    '''One realm's state for the /keys panel.'''
-    s = r['state']
-    text = '{}: {}'.format(r['realm'], s)
-    if r['live'] and r['players'] >= 0:
-        text += ', {} player{}'.format(r['players'], '' if r['players'] == 1 else 's')
-    return text, ('text' if s == 'open' else 'dim' if s in ('closed', 'unknown') else 'stale')
-
-
 # ---- /keys: the game's keyboardCallback (Windows SBPE 1.7.0, 32-bit) --------
 KB_SYMBOL = '_ZL16keyboardCallbackiiPv'
 KB_ENTRY = 24
@@ -560,7 +553,6 @@ class Plugin(PluginBase):
         self.config.option('eye_url', EYE_URL, 'str')
         self.config.option('eye_read_s', 5, 'int')
         self.config.option('keys_command', True, 'bool')  # /keys in chat (Windows)
-        self.config.option('keys_show_s', 12, 'int')      # how long /keys shows
 
         self.nextPub = 0.0
         self.lastWrite = 0.0
@@ -589,7 +581,7 @@ class Plugin(PluginBase):
         self.eyeBusy = False
         self.nextEye = 0.0
         self.eyeRealm = None      # the realm the panel follows (its eye entry)
-        self.keysUntil = 0.0      # /keys panel shown until (perf_counter)
+        self.hidden = os.path.exists(HIDDEN)  # /keys hid the panel
         self.keysFilter = None
         self.keysReady = False
         self.officialNow = False
@@ -801,7 +793,7 @@ class Plugin(PluginBase):
             for k in [SDLK_BACKSPACE] * len(text) + [SDLK_DELETE] * len(text):
                 box['original'](1, k, stage)
                 box['original'](0, k, stage)
-            self.keysUntil = time.perf_counter() + max(3, self.config.keys_show_s)
+            self.toggle()
             # never let /keys reach the server: if the line is not empty
             # now, swallow this Enter (the text stays for you to clear)
             left = self.chatText()
@@ -809,6 +801,17 @@ class Plugin(PluginBase):
         keys_filter.pillarwatch = True
         self.keysFilter = keys_filter
         self.keysReady = True
+
+    def toggle(self):
+        '''/keys: the panel off or on, remembered in HIDDEN.'''
+        self.hidden = not self.hidden
+        try:
+            if self.hidden:
+                open(HIDDEN, 'w').close()
+            elif os.path.exists(HIDDEN):
+                os.remove(HIDDEN)
+        except OSError:
+            pass
 
     def chainKeys(self):
         '''Keep our filter first in the shared consumer slot (Rapid Skein
@@ -818,8 +821,13 @@ class Plugin(PluginBase):
         if state is not None and not lib.subhook_is_installed(state['hook']):
             lib.subhook_install(state['hook'])
         cur = self.refs.get('_rapid_skein_consumer')
-        if cur is not None and getattr(cur, 'pillarwatch_chain', None) is self.keysFilter:
-            return
+        # anywhere in the chain, not just its top: another plugin that wraps
+        # it too (BarSteak's group_chat) then never makes either wrap again
+        probe, depth = cur, 0
+        while probe is not None and depth < 32:
+            if getattr(probe, 'pillarwatch_chain', None) is self.keysFilter:
+                return
+            probe, depth = getattr(probe, 'inner', None), depth + 1
         # drop the chain of an earlier load of this plugin
         while cur is not None and getattr(cur, 'pillarwatch_chain', None) is not None:
             cur = cur.inner
@@ -919,10 +927,8 @@ class Plugin(PluginBase):
             self.eyeFetch(now)
             self.mergeEye(host)
             self.trackFlashes(now)
-            if self.config.visible:
+            if self.config.visible and not self.hidden:
                 self.draw(cw, now)
-            if now < self.keysUntil:
-                self.drawKeys(now)
         except Exception:
             pass
 
@@ -1035,44 +1041,6 @@ class Plugin(PluginBase):
             if t._dirty:
                 t.updateTexture()
                 t._dirty = False
-
-    def keysRows(self, wall):
-        '''/keys: every realm the Eye knows, as (text, kind).'''
-        with self.netLock:
-            doc = self.eyeDoc
-        rows = [('Eschaton Eye', 'title')]
-        if not doc or not doc['realms']:
-            return rows + [('no data from the Eye yet', 'dim')]
-        order = sorted(doc['realms'], key=lambda r: REALM_ORDER.index(r['realm']) if r['realm'] in REALM_ORDER else 9)
-        for r in order:
-            rows.append(realm_line(r))
-            if r['sc_closes'] > wall:
-                rows += [('   ' + line, kind) for line, kind in sc_lines(r, wall)]
-            elif r['live'] and r['pillars']:
-                for slot in ORDER:
-                    v = r['pillars'].get(slot)
-                    if v:
-                        full = v[0] >= v[1]
-                        rows.append(('   {}: {}'.format(LABEL[slot], 'FULL' if full else '{}/{}'.format(*v)), 'full' if full else 'text'))
-                if r['keys'] >= 0:
-                    rows.append(('   Total: {}/2000'.format(r['keys']), 'title'))
-        return rows
-
-    def drawKeys(self, now):
-        size = self.config.size
-        items = []
-        for i, (line, kind) in enumerate(self.keysRows(time.time())):
-            t = self.text('_keys%d' % i)
-            t.text, t.size, t.color = line, size, self.kindColor(kind)
-            items.append(t)
-        self.layout(items)
-        sp = self.config.spacing
-        h = sum(t.h + sp for t in items) - sp
-        x = round(self.refs.windowW / 2 - max(t.w for t in items) / 2)
-        y = round(self.refs.windowH * 0.18)
-        for t in items:
-            t.draw(x, y)
-            y += t.h + sp
 
     @staticmethod
     def ago(s):

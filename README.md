@@ -12,7 +12,7 @@ It works only on the official StarBreak servers (`prod.sbmach.com` and its `*.sb
 - **Anywhere else:** it shows the newest counts it can find, from the files listed in `share_paths` or from the relay. Counts older than `stale_s` seconds show their age.
 - **Pillar labels:** which key each pillar takes is built in. It is also learned from your own donations (your count for a key drops while one pillar rises by the same amount) and saved in `pillarwatch_map.json`.
 - **Eschaton Eye:** two bots stand in Eschaton on the official servers around the clock, one per realm (West and East), and publish each realm's pillars, players, whether it is open, full or closed, and an open Star Cathedral (which portal, its players, when it closes) at `eye_url`. The panel follows the realm you are connected to (matched by its world server's host), else the first realm a bot is watching. The newest of the Eye, the relay and your own reads is shown. While that realm's Star Cathedral is open, the panel shows the portal and its countdown instead of the pillars. The only traffic is a plain GET of that page every `eye_read_s` seconds.
-- **`/keys` (Windows SBPE):** type `/keys` in chat and press Enter to see every realm for `keys_show_s` seconds: open/full/closed, players, all eight pillars and their total, or the Star Cathedral. The plugin hooks the game's keyboard callback (sharing Rapid Skein's hook if that plugin is loaded). On Enter it erases the line with the game's own Backspace/Delete and lets Enter through on the empty line, which the game never sends. If the line is somehow not empty after that, it swallows the Enter instead, so `/keys` is never sent.
+- **`/keys` (Windows SBPE):** type `/keys` in chat and press Enter to hide the panel; again to show it. The choice is kept across launches (`pillarwatch.hidden` in your SBPE folder). The plugin hooks the game's keyboard callback (sharing Rapid Skein's hook if that plugin is loaded). On Enter it erases the line with the game's own Backspace/Delete and lets Enter through on the empty line, which the game never sends. If the line is somehow not empty after that, it swallows the Enter instead, so `/keys` is never sent.
 - **Relay sharing (net mode):** while you're in Eschaton it posts the pillar counts to a Google Apps Script relay. Everyone with the plugin fetches the newest counts from it, so the panel stays live for all of them as long as one player is in Eschaton. Only pillar counts, pillar positions and the key mapping are sent: no account or character name. Network calls run on background threads and never block a frame.
 
 The panel sits under keytracker's panel by default.
@@ -42,7 +42,6 @@ Override any of these in a `[plugin_pillarwatch]` block in `config.ini`:
 | `eye_url` | `http://132.145.170.171:8787/keys` | The Eye's read-only API |
 | `eye_read_s` | 5 | Seconds between Eye reads |
 | `keys_command` | yes | The `/keys` chat command (Windows) |
-| `keys_show_s` | 12 | Seconds the `/keys` panel stays up |
 
 ## Notes
 
